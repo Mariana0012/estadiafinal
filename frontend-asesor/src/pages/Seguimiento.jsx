@@ -133,7 +133,7 @@ function Seguimiento() {
                     <option value="llamada">Llamada</option>
                     <option value="whatsapp">WhatsApp</option>
                     <option value="email">Email</option>
-                    <option value="nota">Nota Directa</option>
+                 
                   </select>
                 </div>
 

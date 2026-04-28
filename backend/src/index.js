@@ -17,17 +17,23 @@ const PORT = 3000;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// ================= CORS =================
+// ================= CORS (CORREGIDO) =================
+const whiteList = ["http://localhost:5173", "http://localhost:5174"];
+
 app.use(cors({
-  origin: "http://localhost:5173",
+  origin: function (origin, callback) {
+    if (!origin || whiteList.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error("Error de CORS: Origen no permitido por seguridad"));
+    }
+  },
   credentials: true
 }));
 
 // ================= MIDDLEWARES =================
 app.use(cookieParser());
 app.use(morgan("dev"));
-
-// 🔥 IMPORTANTE (JSON + FORM DATA)
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -45,19 +51,16 @@ app.get("/", (req, res) => {
   res.send("API OK");
 });
 
-// ================= 404 =================
-app.use((req, res) => {
-  console.log("NO EXISTE:", req.method, req.url);
-  res.status(404).send("Ruta no encontrada");
-});
-
 // ================= START =================
 async function main() {
-  await connectDB();
-
-  app.listen(PORT, () => {
-    console.log(`Servidor corriendo en: http://localhost:${PORT}`);
-  });
+  try {
+    await connectDB();
+    app.listen(PORT, () => {
+      console.log(`Servidor corriendo en: http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error("Error al iniciar:", error);
+  }
 }
 
 main();

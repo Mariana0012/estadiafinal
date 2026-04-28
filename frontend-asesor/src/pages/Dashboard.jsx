@@ -1,4 +1,4 @@
-import { Home, Users, TrendingUp } from "lucide-react";
+import { Home, Users, TrendingUp, CheckCircle } from "lucide-react";
 import Layout from "../components/Layout";
 import { useSolicitudes } from "../context/SolicitudesContext";
 import { useAuth } from "../context/AuthContext";
@@ -7,67 +7,62 @@ function Dashboard() {
   const { solicitudes, loading } = useSolicitudes();
   const { user } = useAuth();
 
-  const normalize = (e) => e?.toLowerCase().trim();
+  // Función de normalización para evitar errores por mayúsculas o espacios
+  const normalize = (e) => String(e || "").toLowerCase().trim();
 
-  
-  const pendientes = solicitudes.filter(s => normalize(s.estado) === "pendiente").length;
+  // 🔥 FILTROS SINCRONIZADOS CON EL BACKEND
+  const nuevos = solicitudes.filter(s => normalize(s.estado) === "nuevo").length;
   const contactados = solicitudes.filter(s => normalize(s.estado) === "contactado").length;
-  const citas = solicitudes.filter(s => normalize(s.estado) === "cita agendada").length;
+  const visitas = solicitudes.filter(s => normalize(s.estado) === "visita").length;
 
- 
-  const pendientesList = solicitudes
-    .filter(s => normalize(s.estado) === "pendiente")
+  // Lista de pendientes (Estado "nuevo") ordenada por fecha
+  const nuevasSolicitudes = solicitudes
+    .filter(s => normalize(s.estado) === "nuevo")
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-  // 🎨 COLORES SUAVES (FIX VISUAL)
+  // 🎨 CONFIGURACIÓN DE COLORES
   const getColor = (estado) => {
     switch (normalize(estado)) {
-      case "pendiente":
-        return "#edd776";
+      case "nuevo":
+        return "#edd776"; // Amarillo suave
       case "contactado":
-        return "#60a5fa";
-      case "cita agendada":
-        return "#c4b5fd";
+        return "#60a5fa"; // Azul
+      case "visita":
+        return "#c4b5fd"; // Morado
       case "cerrado":
-        return "#4ade80";
+        return "#4ade80"; // Verde
       default:
-        return "#9ca3af";
+        return "#9ca3af"; // Gris
     }
   };
 
   const formatEstado = (estado) => {
     switch (normalize(estado)) {
-      case "pendiente":
-        return "Pendiente";
-      case "contactado":
-        return "Contactado";
-      case "cita agendada":
-        return "Cita agendada";
-      case "cerrado":
-        return "Cerrado";
-      default:
-        return estado;
+      case "nuevo": return "Nuevo";
+      case "contactado": return "Contactado";
+      case "visita": return "Visita";
+      case "cerrado": return "Cerrado";
+      default: return estado;
     }
   };
 
   return (
     <Layout>
-
       {/* 🔥 BIENVENIDA */}
       <h1 style={styles.title}>
         Bienvenido, {user?.nombre || "Usuario"}
       </h1>
 
-      {/* 🔥 CARDS */}
+      {/* 🔥 CARDS DE ESTADÍSTICAS */}
       <div style={styles.cards}>
         
         <div style={styles.card}>
           <div>
-            <p style={styles.cardTitle}>Pendientes</p>
-            <h2 style={styles.number}>{pendientes}</h2>
+            <p style={styles.cardTitle}>Nuevas</p>
+            <h2 style={styles.number}>{nuevos}</h2>
           </div>
           <div style={styles.iconBox}>
-            <TrendingUp color="#655830" />
+            <TrendingUp color="#edd776" size={20} />
           </div>
         </div>
 
@@ -77,40 +72,40 @@ function Dashboard() {
             <h2 style={styles.number}>{contactados}</h2>
           </div>
           <div style={styles.iconBox}>
-            <Users color="#495767" />
+            <Users color="#60a5fa" size={20} />
           </div>
         </div>
 
         <div style={styles.card}>
           <div>
-            <p style={styles.cardTitle}>Citas</p>
-            <h2 style={styles.number}>{citas}</h2>
+            <p style={styles.cardTitle}>Visitas</p>
+            <h2 style={styles.number}>{visitas}</h2>
           </div>
           <div style={styles.iconBox}>
-            <Home color="#c4b5fd" />
+            <Home color="#c4b5fd" size={20} />
           </div>
         </div>
 
       </div>
 
-      
+      {/* 🔥 TABLA / LISTA DE SOLICITUDES NUEVAS */}
       <div style={styles.mainCard}>
-        <h2 style={styles.sectionTitle}>Solicitudes Pendientes</h2>
+        <h2 style={styles.sectionTitle}>Solicitudes Recientes</h2>
 
         {loading ? (
-          <p style={styles.empty}>Cargando...</p>
-        ) : pendientesList.length === 0 ? (
-          <p style={styles.empty}>No hay pendientes</p>
+          <p style={styles.empty}>Cargando datos...</p>
+        ) : nuevasSolicitudes.length === 0 ? (
+          <p style={styles.empty}>No hay solicitudes nuevas por atender</p>
         ) : (
-          pendientesList.map((s) => (
+          nuevasSolicitudes.map((s) => (
             <div key={s._id} style={styles.item}>
               <div>
                 <p style={styles.nombre}>{s.nombre}</p>
                 <p style={styles.propiedad}>
-                  {s.propiedadId?.titulo || "Sin propiedad"}
+                  {s.propiedadId?.titulo || "Sin propiedad vinculada"}
                 </p>
                 <p style={styles.mensaje}>
-                  {s.mensaje || "Sin mensaje"}
+                  {s.mensaje || "Sin mensaje adicional"}
                 </p>
               </div>
 
@@ -127,24 +122,23 @@ function Dashboard() {
                 <p style={styles.fecha}>
                   {s.createdAt
                     ? new Date(s.createdAt).toLocaleDateString()
-                    : "Sin fecha"}
+                    : "---"}
                 </p>
               </div>
             </div>
           ))
         )}
       </div>
-
     </Layout>
   );
 }
 
 const styles = {
-  title: { color: "#fff", marginBottom: "20px" },
+  title: { color: "#fff", marginBottom: "20px", fontSize: "24px" },
 
   cards: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
     gap: "20px",
     marginBottom: "25px"
   },
@@ -159,18 +153,18 @@ const styles = {
     border: "1px solid #1f1f1f"
   },
 
-  cardTitle: { color: "#9ca3af", fontSize: "13px" },
-  number: { color: "#fff", fontSize: "24px", margin: "5px 0" },
+  cardTitle: { color: "#9ca3af", fontSize: "13px", margin: 0 },
+  number: { color: "#fff", fontSize: "28px", margin: "5px 0", fontWeight: "bold" },
 
   iconBox: {
-    width: "45px",
-    height: "45px",
+    width: "40px",
+    height: "40px",
     borderRadius: "10px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#121212",
-    border: "1px solid #1f1f1f"
+    backgroundColor: "#161616",
+    border: "1px solid #262626"
   },
 
   mainCard: {
@@ -180,37 +174,37 @@ const styles = {
     border: "1px solid #1f1f1f"
   },
 
-  sectionTitle: { color: "#fff", marginBottom: "15px" },
+  sectionTitle: { color: "#fff", marginBottom: "20px", fontSize: "18px" },
 
   item: {
     display: "flex",
     justifyContent: "space-between",
-    borderBottom: "1px solid #1f1f1f",
+    borderBottom: "1px solid #1a1a1a",
     padding: "15px 0"
   },
 
-  nombre: { color: "#fff", margin: 0 },
-  propiedad: { color: "#9ca3af", fontSize: "13px" },
-  mensaje: { color: "#6b7280", fontSize: "12px" },
+  nombre: { color: "#fff", margin: "0 0 4px 0", fontWeight: "500" },
+  propiedad: { color: "#9ca3af", fontSize: "13px", marginBottom: "4px" },
+  mensaje: { color: "#52525b", fontSize: "12px", fontStyle: "italic" },
 
-  right: { textAlign: "right" },
+  right: { textAlign: "right", display: "flex", flexDirection: "column", justifyContent: "center" },
 
   estado: {
-    padding: "4px 10px",
-    borderRadius: "999px",
+    padding: "4px 12px",
+    borderRadius: "20px",
     fontSize: "11px",
-    color: "#111",
-    fontWeight: "500",
-    opacity: 0.9
+    color: "#000",
+    fontWeight: "bold",
+    display: "inline-block"
   },
 
   fecha: {
     fontSize: "11px",
-    color: "#9ca3af",
-    marginTop: "5px"
+    color: "#71717a",
+    marginTop: "8px"
   },
 
-  empty: { color: "#9ca3af" }
+  empty: { color: "#71717a", textAlign: "center", padding: "20px" }
 };
 
 export default Dashboard;

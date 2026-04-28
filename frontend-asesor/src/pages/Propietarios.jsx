@@ -1,216 +1,344 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import Layout from "../components/Layout";
-import { usePropietarios } from "../context/PropietariosContext"; // Asegúrate que la ruta sea correcta
+import { usePropietarios } from "../context/PropietariosContext";
+import Swal from "sweetalert2";
+import { 
+  Search, Plus, Pencil, RefreshCw, Trash2, ArchiveRestore, User 
+} from "lucide-react";
 
-const Input = ({ name, value, onChange, placeholder, type = "text" }) => (
-  <input
-    name={name}
-    value={value}
-    onChange={onChange}
-    placeholder={placeholder}
-    type={type}
-    style={styles.input}
-  />
-);
+// Formateador de teléfono: 123 456 7890
+const formatPhone = (val) => {
+  if (!val) return "Sin teléfono";
+  const num = val.replace(/\D/g, "");
+  const match = num.match(/^(\d{3})(\d{3})(\d{4})$/);
+  if (match) return `${match[1]} ${match[2]} ${match[3]}`;
+  return val;
+};
 
-function Propietarios() {
-  // Extraemos todo del Context
-  const { 
-    propietarios, 
-    getPropietarios, 
-    createPropietario, 
-    updatePropietario, 
-    deletePropietario 
+function debounce(fn, delay) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+}
+
+export default function Propietarios() {
+  const {
+    propietarios, loading, getPropietarios, createPropietario,
+    updatePropietario, toggleEstado, archivar, restaurar
   } = usePropietarios();
 
   const [form, setForm] = useState({ nombre: "", correo: "", telefono: "" });
-  const [editandoId, setEditandoId] = useState(null);
-  const [propietarioSeleccionado, setPropietarioSeleccionado] = useState(null);
+  const [editId, setEditId] = useState(null);
+  const [tab, setTab] = useState("activos");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
-  // Cargar datos al inicio usando el context
-  useEffect(() => {
-    getPropietarios();
-  }, []);
+  const runSearch = useMemo(() => debounce((val) => setDebouncedSearch(val), 500), []);
 
-  // Actualizar el modal si los datos en la lista cambian (por el context)
+  useEffect(() => { runSearch(search); }, [search]);
+
+  // ================= LÓGICA DE BÚSQUEDA GLOBAL =================
   useEffect(() => {
-    if (propietarioSeleccionado) {
-      const actualizado = propietarios.find(p => p._id === propietarioSeleccionado._id);
-      if (actualizado) setPropietarioSeleccionado(actualizado);
+    const params = { page, q: debouncedSearch };
+
+    if (debouncedSearch.length > 0) {
+      // Búsqueda Global: Ignora pestaña, trae todo (incluido archivados)
+      params.incluirEliminados = "true";
+    } else {
+      // Filtrado por Pestaña normal
+      if (tab === "archivados") {
+        params.incluirEliminados = "true";
+      } else {
+        params.estado = tab === "activos" ? "activo" : "inactivo";
+        params.incluirEliminados = "false";
+      }
     }
-  }, [propietarios]);
+    getPropietarios(params);
+  }, [tab, debouncedSearch, page]);
 
-  const normalizeText = (text) => {
-    if (!text) return "";
-    return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
-  };
+  const Toast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 3000,
+    background: '#111',
+    color: '#fff',
+    iconColor: '#fff',
+  });
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setForm({
-      ...form,
-      [name]: name === "correo" ? value : normalizeText(value)
-    });
+  // ================= MANEJADORES DE ACCIONES =================
+
+  const handleToggle = async (id) => {
+    const res = await toggleEstado(id);
+    if (res?.ok) {
+      Toast.fire({ icon: 'success', title: 'Estado actualizado' });
+      // Si no estamos buscando, refrescamos para que el registro se mueva de pestaña si es necesario
+      if (!debouncedSearch) {
+        getPropietarios({ 
+          page, 
+          estado: tab === "activos" ? "activo" : "inactivo",
+          incluirEliminados: tab === "archivados" ? "true" : "false" 
+        });
+      }
+    } else {
+      Toast.fire({ icon: 'error', title: 'Error al cambiar estado' });
+    }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.nombre) return;
+    if (!form.nombre || !form.correo) {
+      return Toast.fire({ icon: 'error', title: 'Nombre y Correo obligatorios' });
+    }
+
     try {
-      await createPropietario(form);
-      setForm({ nombre: "", correo: "", telefono: "" });
-    } catch (error) {
-      console.error("Error al crear:", error);
+      let res;
+      if (editId) {
+        res = await updatePropietario(editId, form);
+      } else {
+        res = await createPropietario(form);
+      }
+
+      if (res?.ok) {
+        Toast.fire({ icon: 'success', title: editId ? 'Actualizado' : 'Registrado con éxito' });
+        setForm({ nombre: "", correo: "", telefono: "" });
+        setEditId(null);
+        if (!editId) getPropietarios({ page: 1 });
+      } else {
+        Swal.fire({
+          icon: 'error',
+          title: 'Registro Duplicado',
+          text: res?.message || 'Ese propietario ya existe',
+          background: '#0a0a0a',
+          color: '#fff',
+          confirmButtonColor: '#fff',
+          confirmButtonText: '<span style="color:black">Cerrar</span>'
+        });
+      }
+    } catch (err) {
+      Toast.fire({ icon: 'error', title: 'Error de servidor' });
     }
   };
 
-  const iniciarEdicion = (p) => {
-    setEditandoId(p._id);
-    setForm({
-      nombre: p.nombre || "",
-      correo: p.correo || "",
-      telefono: p.telefono || ""
+  const confirmAction = async (msg, fn) => {
+    const result = await Swal.fire({
+      title: '¿Estás seguro?',
+      text: msg,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#fff',
+      cancelButtonColor: '#111',
+      confirmButtonText: '<span style="color:black">Confirmar</span>',
+      cancelButtonText: 'Cancelar',
+      background: '#0a0a0a',
+      color: '#fff'
     });
-    setPropietarioSeleccionado(null);
-  };
-
-  const guardarEdicion = async () => {
-    try {
-      await updatePropietario(editandoId, form);
-      setEditandoId(null);
-      setForm({ nombre: "", correo: "", telefono: "" });
-    } catch (error) {
-      console.error("Error al actualizar:", error);
-    }
-  };
-
-  // 🔥 FUNCIÓN USANDO EL CONTEXT
-  const desactivar = async (id) => {
-    if(!window.confirm("¿Confirmar cambio de estado?")) return;
-    
-    // Llamamos a la función del context que ya maneja el estado global
-    const res = await deletePropietario(id);
-    
-    if (!res.ok) {
-      alert(res.message || "Error al cambiar el estado");
-    }
-    // No hace falta setear PropietarioSeleccionado aquí porque el useEffect 
-    // de arriba lo detecta cuando el context cambia
+    if (result.isConfirmed) fn();
   };
 
   return (
     <Layout>
       <div style={styles.container}>
-        <div style={styles.formContainer}>
-          <h2 style={styles.header}>Gestión de Propietarios</h2>
-
-          <div style={styles.grid}>
-            <div style={styles.column}>
-              <div style={styles.section}>
-                <h3 style={styles.title}>{editandoId ? "Editar registro" : "Nuevo registro"}</h3>
-                <form onSubmit={editandoId ? (e) => e.preventDefault() : handleSubmit}>
-                  <Input name="nombre" value={form.nombre} onChange={handleChange} placeholder="Nombre completo" />
-                  <Input name="correo" value={form.correo} onChange={handleChange} placeholder="Correo electrónico" type="email" />
-                  <Input name="telefono" value={form.telefono} onChange={handleChange} placeholder="Teléfono de contacto" />
-
-                  {editandoId ? (
-                    <div style={{display: 'flex', gap: '10px'}}>
-                        <button type="button" onClick={guardarEdicion} style={styles.btn}>Guardar</button>
-                        <button type="button" onClick={() => {setEditandoId(null); setForm({nombre:"", correo:"", telefono:""})}} style={{...styles.btn, background: '#333', color: '#fff'}}>Cancelar</button>
-                    </div>
-                  ) : (
-                    <button type="submit" style={styles.btn}>Agregar Propietario</button>
-                  )}
-                </form>
-              </div>
-            </div>
-
-            <div style={styles.column}>
-              <div style={styles.section}>
-                <h3 style={styles.title}>Directorio</h3>
-                <div style={styles.list}>
-                  {propietarios.length === 0 && <p style={{ color: "#666" }}>No hay registros</p>}
-                  {propietarios.map((p) => (
-                    <div key={p._id} style={styles.cardSimple}>
-                      <span style={styles.name}>{p.nombre}</span>
-                      <button onClick={() => setPropietarioSeleccionado(p)} style={styles.detailsBtn}>Ver detalles</button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+        
+        {/* HEADER */}
+        <div style={styles.header}>
+          <div>
+            <h1 style={styles.title}>Propietarios</h1>
+            <p style={styles.subtitle}>Gestión integral de dueños y contactos</p>
+          </div>
+          <div style={styles.searchWrapper}>
+            <Search size={18} color="#555" style={styles.searchIcon} />
+            <input
+              placeholder="Buscar nombre (Global)..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={styles.search}
+            />
           </div>
         </div>
 
-        {propietarioSeleccionado && (
-          <div style={styles.modalOverlay}>
-            <div style={styles.modalContent}>
-              <div style={styles.modalHeader}>
-                <h3>Información del Propietario</h3>
-                <button onClick={() => setPropietarioSeleccionado(null)} style={styles.closeBtn}>✕</button>
+        {/* TABS */}
+        <div style={styles.tabs}>
+          {["activos", "inactivos", "archivados"].map((t) => (
+            <button
+              key={t}
+              onClick={() => { setTab(t); setPage(1); setSearch(""); }}
+              style={{
+                ...styles.tab,
+                color: tab === t ? "#fff" : "#555",
+                borderBottom: tab === t ? "2px solid #fff" : "2px solid transparent",
+              }}
+            >
+              {t.toUpperCase()}
+            </button>
+          ))}
+        </div>
+
+        <div style={styles.mainGrid}>
+          {/* FORMULARIO */}
+          <div style={styles.card}>
+            <div style={styles.cardHeader}>
+              <Plus size={16} color="#fff" />
+              <span>{editId ? "Modificar Datos" : "Crear Nuevo"}</span>
+            </div>
+            <form onSubmit={handleSubmit} style={styles.form}>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Nombre</label>
+                <input
+                  value={form.nombre}
+                  onChange={(e) => setForm({ ...form, nombre: e.target.value })}
+                  style={styles.input}
+                  placeholder="Ej. Juan Pérez"
+                />
               </div>
-              
-              <div style={styles.modalBody}>
-                <div style={styles.infoRow}><strong>Nombre:</strong> <span>{propietarioSeleccionado.nombre}</span></div>
-                <div style={styles.infoRow}><strong>Correo:</strong> <span>{propietarioSeleccionado.correo}</span></div>
-                <div style={styles.infoRow}><strong>Teléfono:</strong> <span>{propietarioSeleccionado.telefono}</span></div>
-                <div style={styles.infoRow}><strong>Asesor:</strong> <span>{propietarioSeleccionado.asesorAsignado?.nombre || "No asignado"}</span></div>
-                <div style={styles.infoRow}><strong>Propiedades:</strong> <span>{propietarioSeleccionado.propiedades?.length || 0} registradas</span></div>
-                <div style={styles.infoRow}><strong>Fecha Alta:</strong> <span>{new Date(propietarioSeleccionado.createdAt).toLocaleDateString()}</span></div>
-                
-                <div style={styles.infoRow}>
-                    <strong>Estado:</strong> 
-                    <span style={{color: propietarioSeleccionado.estado === 'activo' ? '#00ff88' : '#ff5555', fontWeight: 'bold'}}>
-                        {propietarioSeleccionado.estado.toUpperCase()}
-                    </span>
-                </div>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Email</label>
+                <input
+                  value={form.correo}
+                  onChange={(e) => setForm({ ...form, correo: e.target.value })}
+                  style={styles.input}
+                  placeholder="correo@ejemplo.com"
+                />
+              </div>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Teléfono</label>
+                <input
+                  value={form.telefono}
+                  onChange={(e) => setForm({ ...form, telefono: e.target.value })}
+                  style={styles.input}
+                  placeholder="10 dígitos"
+                  maxLength={10}
+                />
               </div>
 
-              <div style={styles.modalFooter}>
-                <button onClick={() => iniciarEdicion(propietarioSeleccionado)} style={styles.actionBtn}>Editar datos</button>
+              <button style={styles.btnMain}>
+                {editId ? "ACTUALIZAR" : "GUARDAR PROPIETARIO"}
+              </button>
+              {editId && (
                 <button 
-                  onClick={() => desactivar(propietarioSeleccionado._id)} 
-                  style={{
-                    ...styles.deleteBtn, 
-                    color: propietarioSeleccionado.estado === 'activo' ? '#ff5555' : '#00ff88',
-                    borderColor: propietarioSeleccionado.estado === 'activo' ? '#ff5555' : '#00ff88'
-                  }}
+                  type="button" 
+                  onClick={() => { setEditId(null); setForm({ nombre: "", correo: "", telefono: "" }); }}
+                  style={styles.btnGhost}
                 >
-                    {propietarioSeleccionado.estado === 'activo' ? 'Desactivar' : 'Activar'}
+                  DESCARCARTAR CAMBIOS
                 </button>
-              </div>
+              )}
+            </form>
+          </div>
+
+          {/* LISTADO */}
+          <div style={styles.card}>
+            <div style={styles.tableHead}>
+              <span>INFO PERSONAL</span>
+              <span>ESTADO</span>
+              <span style={{ textAlign: "right" }}>ACCIONES</span>
+            </div>
+
+            {loading ? (
+              <div style={styles.msg}>Cargando datos...</div>
+            ) : propietarios.length === 0 ? (
+              <div style={styles.msg}>No hay registros para mostrar.</div>
+            ) : (
+              propietarios.map((p) => (
+                <div key={p._id} style={styles.row}>
+                  <div style={styles.userInfo}>
+                    <div style={styles.avatar}><User size={14} color="#fff"/></div>
+                    <div>
+                      <div style={styles.userName}>{p.nombre}</div>
+                      <div style={styles.userMeta}>
+                        {p.correo} <span style={{color: '#222'}}>|</span> {formatPhone(p.telefono)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span style={{
+                      ...styles.dot,
+                      background: p.eliminado ? "#555" : (p.estado === "activo" ? "#2ecc71" : "#e74c3c"),
+                      boxShadow: p.eliminado ? "none" : `0 0 10px ${p.estado === "activo" ? "rgba(46,204,113,0.3)" : "rgba(231,76,60,0.3)"}`
+                    }} />
+                    <span style={{
+                      ...styles.statusText,
+                      color: p.eliminado ? "#555" : (p.estado === "activo" ? "#2ecc71" : "#e74c3c")
+                    }}>
+                      {p.eliminado ? "Archivado" : p.estado}
+                    </span>
+                  </div>
+
+                  <div style={styles.actions}>
+                    <button style={styles.iconBtn} onClick={() => { setEditId(p._id); setForm(p); }}>
+                      <Pencil size={14} color="#fff" strokeWidth={2.5} />
+                    </button>
+                    <button style={styles.iconBtn} onClick={() => handleToggle(p._id)}>
+                      <RefreshCw size={14} color="#fff" strokeWidth={2.5} />
+                    </button>
+                    {p.eliminado ? (
+                      <button style={styles.iconBtn} onClick={() => restaurar(p._id)}>
+                        <ArchiveRestore size={14} color="#fff" strokeWidth={2.5} />
+                      </button>
+                    ) : (
+                      <button style={styles.iconBtn} onClick={() => confirmAction("El registro irá a archivados", () => archivar(p._id))}>
+                        <Trash2 size={14} color="#fff" strokeWidth={2.5} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+
+            <div style={styles.footer}>
+              <button disabled={page === 1} onClick={() => setPage(page - 1)} style={styles.pageArrow}>Anterior</button>
+              <span style={styles.pageText}>Pág {page}</span>
+              <button disabled={propietarios.length < 10} onClick={() => setPage(page + 1)} style={styles.pageArrow}>Siguiente</button>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </Layout>
   );
 }
 
-// Estilos se mantienen igual
 const styles = {
-  container: { background: "#000", minHeight: "100vh", padding: 20 },
-  formContainer: { background: "#0d0d0d", padding: 25, borderRadius: 12, maxWidth: 1100, width: "100%", margin: "auto", color: "#fff", border: "1px solid #1a1a1a" },
-  header: { marginBottom: 20, fontSize: "24px" },
-  grid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 30 },
-  column: { display: "flex", flexDirection: "column", gap: 20 },
-  section: { background: "#0a0a0a", padding: 20, borderRadius: 8, border: "1px solid #222" },
-  title: { marginBottom: 15, fontSize: 14, color: "#888", textTransform: 'uppercase', letterSpacing: '1px' },
-  input: { width: "100%", padding: "12px", background: "#000", color: "#fff", border: "1px solid #222", borderRadius: 6, marginBottom: "12px" },
-  btn: { width: "100%", padding: 12, background: "#fff", color: "#000", borderRadius: 8, fontWeight: "bold", border: "none", cursor: "pointer" },
-  list: { display: "flex", flexDirection: "column", gap: 8 },
-  cardSimple: { background: "#111", padding: "12px 15px", borderRadius: 8, border: "1px solid #222", display: "flex", justifyContent: "space-between", alignItems: "center" },
-  name: { fontSize: 14, fontWeight: "500" },
-  detailsBtn: { background: "transparent", color: "#aaa", border: "1px solid #333", padding: "5px 12px", borderRadius: 4, cursor: "pointer", fontSize: 12 },
-  modalOverlay: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, backdropFilter: 'blur(4px)' },
-  modalContent: { background: '#111', width: '90%', maxWidth: '450px', padding: '25px', borderRadius: '12px', border: '1px solid #333' },
-  modalHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #222', paddingBottom: '15px', marginBottom: '20px' },
-  closeBtn: { background: 'none', border: 'none', color: '#888', fontSize: '20px', cursor: 'pointer' },
-  modalBody: { display: 'flex', flexDirection: 'column', gap: '12px' },
-  infoRow: { display: 'flex', justifyContent: 'space-between', fontSize: '14px', borderBottom: '1px solid #1a1a1a', paddingBottom: '8px' },
-  modalFooter: { marginTop: '25px', display: 'flex', gap: '10px' },
-  actionBtn: { flex: 1, background: '#222', color: '#fff', border: '1px solid #444', padding: '10px', borderRadius: '6px', cursor: 'pointer' },
-  deleteBtn: { flex: 1, background: '#1a1a1a', border: '1px solid #444', padding: '10px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }
+  container: { padding: "40px 30px", background: "#000", color: "#fff", minHeight: "100vh", fontFamily: "'Inter', sans-serif" },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 35 },
+  title: { fontSize: 28, fontWeight: "900", letterSpacing: "-1.5px", margin: 0 },
+  subtitle: { color: "#444", fontSize: 13, marginTop: 4 },
+  searchWrapper: { position: "relative", display: "flex", alignItems: "center" },
+  searchIcon: { position: "absolute", left: 15 },
+  search: { padding: "12px 15px 12px 45px", width: 300, background: "#0a0a0a", border: "1px solid #1a1a1a", color: "#fff", borderRadius: "12px", fontSize: 13, outline: "none" },
+  
+  tabs: { display: "flex", gap: 30, borderBottom: "1px solid #111", marginBottom: 35 },
+  tab: { padding: "12px 5px", background: "none", border: "none", cursor: "pointer", fontSize: 11, fontWeight: "800", letterSpacing: "1px" },
+  
+  mainGrid: { display: "grid", gridTemplateColumns: "340px 1fr", gap: 30 },
+  card: { background: "#060606", borderRadius: "16px", border: "1px solid #111", overflow: "hidden" },
+  cardHeader: { padding: "18px 20px", borderBottom: "1px solid #111", display: "flex", alignItems: "center", gap: 10, fontSize: 12, fontWeight: "700" },
+  
+  form: { padding: 25 },
+  inputGroup: { marginBottom: 20 },
+  label: { display: "block", fontSize: 10, color: "#666", fontWeight: "800", marginBottom: 8, textTransform: "uppercase" },
+  input: { width: "100%", padding: "12px", background: "#000", border: "1px solid #222", color: "#fff", borderRadius: "8px", fontSize: 14, outline: "none" },
+  btnMain: { width: "100%", padding: "14px", background: "#fff", color: "#000", border: "none", fontWeight: "900", borderRadius: "8px", cursor: "pointer", fontSize: 12 },
+  btnGhost: { width: "100%", padding: "10px", background: "transparent", color: "#555", border: "none", cursor: "pointer", fontSize: 11, marginTop: 8 },
+  
+  tableHead: { display: "grid", gridTemplateColumns: "2.2fr 1fr 1fr", padding: "15px 25px", background: "#090909", fontSize: 10, color: "#444", fontWeight: "900", letterSpacing: "1.2px" },
+  row: { display: "grid", gridTemplateColumns: "2.2fr 1fr 1fr", padding: "20px 25px", borderTop: "1px solid #0f0f0f", alignItems: "center" },
+  userInfo: { display: "flex", alignItems: "center", gap: 15 },
+  avatar: { width: 36, height: 36, background: "#111", borderRadius: "10px", display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid #1a1a1a" },
+  userName: { fontSize: 14, fontWeight: "700" },
+  userMeta: { fontSize: 11, color: "#444", marginTop: 3 },
+  
+  dot: { width: 7, height: 7, borderRadius: "50%", display: "inline-block", marginRight: 10 },
+  statusText: { fontSize: 10, fontWeight: "800", textTransform: "uppercase" },
+  
+  actions: { display: "flex", gap: 10, justifyContent: "flex-end" },
+  iconBtn: { background: "#111", border: "1px solid #222", width: 34, height: 34, borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" },
+  
+  footer: { padding: "15px 25px", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 20, background: "#040404" },
+  pageArrow: { background: "none", border: "none", color: "#555", cursor: "pointer", fontSize: 12 },
+  pageText: { fontSize: 11, color: "#222", fontWeight: "700" },
+  msg: { padding: 50, textAlign: "center", color: "#333", fontSize: 14 }
 };
-
-export default Propietarios;

@@ -1,40 +1,32 @@
 import mongoose from "mongoose";
 
+const historialSchema = new mongoose.Schema({
+  fecha: { type: Date, default: Date.now },
+  accion: String,
+  cambios: Object
+}, { _id: false });
+
 const propietarioSchema = new mongoose.Schema({
-  nombre: {
-    type: String,
-    required: true,
-    trim: true
-  },
-  correo: {
-    type: String,
-    trim: true
-  },
-  telefono: {
-    type: String,
-    trim: true
-  },
-
-  asesorAsignado: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "Asesor",
-    required: true
-  },
-
-  propiedades: [
-    {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Propiedad"
-    }
-  ],
-
+  nombre: { type: String, required: true, trim: true },
+  correo: { type: String, trim: true, lowercase: true },
+  telefono: { type: String, trim: true },
   estado: {
     type: String,
     enum: ["activo", "inactivo"],
     default: "activo"
+  },
+  eliminado: {
+    type: Boolean,
+    default: false
+  },
+  historial: {
+    type: [historialSchema],
+    default: []
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  versionKey: false
 });
 
-export default mongoose.model("Propietario", propietarioSchema);
+const Propietario = mongoose.models.Propietario || mongoose.model("Propietario", propietarioSchema);
+export default Propietario;

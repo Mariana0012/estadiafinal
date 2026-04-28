@@ -21,9 +21,15 @@ export const PropiedadesProvider = ({ children }) => {
   const [loading, setLoading] = useState(false);
   const [propiedadActual, setPropiedadActual] = useState(null);
 
-  // ======================
-  // HELPERS
-  // ======================
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    pages: 1,
+    limit: 10
+  });
+
+  // ================= HELPERS =================
+
   const parseJSONSafe = (value) => {
     try {
       return typeof value === "string" ? JSON.parse(value) : value;
@@ -32,11 +38,27 @@ export const PropiedadesProvider = ({ children }) => {
     }
   };
 
+  // 🔥 LIMPIA FORM DATA (CLAVE)
+  const cleanFormData = (formData) => {
+    if (!(formData instanceof FormData)) return;
+
+    for (let [key, value] of formData.entries()) {
+      if (value === "" || value === "undefined" || value === null) {
+        formData.delete(key);
+      }
+    }
+  };
+
+  // 🔥 NORMALIZA ARRAYS
   const normalizeFormDataArrays = (formData) => {
+    if (!(formData instanceof FormData)) return;
+
     ["amenidades", "creditos", "caracteristicasPersonalizadas"].forEach((key) => {
       const val = formData.get(key);
+
       if (val) {
         const parsed = parseJSONSafe(val);
+
         if (Array.isArray(parsed)) {
           formData.set(key, JSON.stringify(parsed));
         }
@@ -44,16 +66,48 @@ export const PropiedadesProvider = ({ children }) => {
     });
   };
 
-  // ======================
-  // GET ALL
-  // ======================
-  const getPropiedades = async () => {
+  // 🔥 NORMALIZA UBICACIÓN (ALINEADO CON BACK)
+  const normalizeUbicacion = (formData) => {
+    if (!(formData instanceof FormData)) return;
+
+    const campos = [
+      "calle",
+      "numero",
+      "colonia",
+      "fraccionamiento",
+      "codigoPostal",
+      "ciudad",
+      "estado",
+      "linkMaps"
+    ];
+
+    const hasUbicacion = campos.some((c) => formData.get(c));
+
+    if (!hasUbicacion) return;
+
+    // backend arma ubicacion, aquí solo evitamos ruido
+    campos.forEach((campo) => {
+      const val = formData.get(campo);
+      if (!val) formData.delete(campo);
+    });
+  };
+
+  const prepareFormData = (formData) => {
+    cleanFormData(formData);
+    normalizeFormDataArrays(formData);
+    normalizeUbicacion(formData);
+  };
+
+  // ================= GET ALL =================
+  const getPropiedades = async (params = {}) => {
     try {
       setLoading(true);
-      const res = await getPropiedadesRequest();
+
+      const res = await getPropiedadesRequest(params);
 
       if (res?.data?.ok) {
         setPropiedades(res.data.data || []);
+        setPagination(res.data.pagination || {});
       } else {
         setPropiedades([]);
       }
@@ -66,9 +120,7 @@ export const PropiedadesProvider = ({ children }) => {
     }
   };
 
-  // ======================
-  // GET BY ID
-  // ======================
+  // ================= GET BY ID =================
   const getPropiedadById = async (id) => {
     try {
       const res = await getPropiedadByIdRequest(id);
@@ -83,34 +135,30 @@ export const PropiedadesProvider = ({ children }) => {
     }
   };
 
-  // ======================
-  // CREATE
-  // ======================
+  // ================= CREATE =================
   const createPropiedad = async (formData) => {
     try {
-      normalizeFormDataArrays(formData);
+      prepareFormData(formData);
 
       const res = await createPropiedadRequest(formData);
 
       if (res?.data?.ok) {
-        // 🔥 el backend ya devuelve todo actualizado
-        setPropiedades((prev) => [res.data.data, ...prev]);
+        // 🔥 opción segura: recargar desde backend
+        await getPropiedades({ page: 1 });
       }
 
       return res.data;
 
     } catch (error) {
       console.error("Error createPropiedad:", error);
-      throw error;
+      throw error.response?.data || error;
     }
   };
 
-  // ======================
-  // UPDATE
-  // ======================
+  // ================= UPDATE =================
   const updatePropiedad = async (id, formData) => {
     try {
-      normalizeFormDataArrays(formData);
+      prepareFormData(formData);
 
       const res = await updatePropiedadRequest(id, formData);
 
@@ -119,7 +167,6 @@ export const PropiedadesProvider = ({ children }) => {
           prev.map((p) => (p._id === id ? res.data.data : p))
         );
 
-        // 🔥 sincronizar vista detalle si está abierta
         if (propiedadActual?._id === id) {
           setPropiedadActual(res.data.data);
         }
@@ -129,44 +176,38 @@ export const PropiedadesProvider = ({ children }) => {
 
     } catch (error) {
       console.error("Error updatePropiedad:", error);
-      throw error;
+      throw error.response?.data || error;
     }
   };
 
-  // ======================
-  // DELETE
-  // ======================
+  // ================= DELETE =================
   const deletePropiedad = async (id) => {
     try {
       const res = await deletePropiedadRequest(id);
 
       if (res?.data?.ok) {
-        setPropiedades((prev) => prev.filter((p) => p._id !== id));
-
-        // 🔥 limpiar vista si era la actual
-        if (propiedadActual?._id === id) {
-          setPropiedadActual(null);
-        }
+        // 🔥 evitar inconsistencias con paginación
+        await getPropiedades({ page: pagination.page });
       }
 
       return res.data;
 
     } catch (error) {
       console.error("Error deletePropiedad:", error);
-      return { ok: false };
+      return error.response?.data || { ok: false };
     }
   };
 
-  // ======================
-  // FILTRAR
-  // ======================
-  const filtrarPropiedades = async (params) => {
+  // ================= FILTRAR =================
+  const filtrarPropiedades = async (params = {}) => {
     try {
       setLoading(true);
+
       const res = await filtrarPropiedadesRequest(params);
 
       if (res?.data?.ok) {
         setPropiedades(res.data.data || []);
+        setPagination(res.data.pagination || {});
       } else {
         setPropiedades([]);
       }
@@ -185,6 +226,7 @@ export const PropiedadesProvider = ({ children }) => {
         propiedades,
         loading,
         propiedadActual,
+        pagination,
         getPropiedades,
         getPropiedadById,
         createPropiedad,

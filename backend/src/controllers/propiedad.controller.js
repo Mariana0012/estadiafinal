@@ -1,13 +1,11 @@
 import Propiedad from "../models/propiedad.js";
 import Propietario from "../models/Propietario.js";
 import mongoose from "mongoose";
-
-// 🔥 IMPORTANTE
-import { recalcularEstadoPropietario } from "./propietario.controller.js";
+import Solicitud from "../models/Solicitud.js";
 
 // ================= HELPERS =================
 const parseNumber = (val) => {
-  if (!val) return null;
+  if (val === undefined || val === null) return null;
   const cleaned = String(val).replace(/,/g, "");
   const num = Number(cleaned);
   return isNaN(num) ? null : num;
@@ -25,79 +23,61 @@ const parseArray = (val) => {
 // ================= CREAR =================
 export const crearPropiedad = async (req, res) => {
   try {
-    const imagenes = req.files?.map(f => f.filename) || [];
+    const { titulo, tipo, descripcion, precio, propietarioId } = req.body;
 
-    const {
-      titulo,
-      tipo,
-      descripcion,
-      calle,
-      numero,
-      colonia,
-      fraccionamiento,
-      codigoPostal,
-      ciudad,
-      estado,
-      linkMaps,
-      precio,
-      recamaras,
-      banos,
-      estacionamientos,
-      metrosTerreno,
-      metrosConstruccion,
-      amenidades,
-      creditos,
-      propietarioId
-    } = req.body;
+    if (!titulo || !tipo || !descripcion || precio == null) {
+      return res.status(400).json({
+        ok: false,
+        msg: "Campos obligatorios faltantes"
+      });
+    }
 
     if (!propietarioId || !mongoose.Types.ObjectId.isValid(propietarioId)) {
       return res.status(400).json({
         ok: false,
-        msg: "propietarioId inválido"
+        msg: "Propietario inválido"
       });
     }
+
+    const propietario = await Propietario.findById(propietarioId);
+    if (!propietario) {
+      return res.status(404).json({
+        ok: false,
+        msg: "El propietario no existe"
+      });
+    }
+
+    const imagenes = req.files?.map((f) => f.filename) || [];
 
     const nueva = new Propiedad({
       titulo,
       tipo,
       descripcion,
-
       ubicacion: {
-        calle,
-        numero,
-        colonia,
-        fraccionamiento,
-        codigoPostal,
-        ciudad,
-        estado,
-        linkMaps
+        calle: req.body.calle,
+        numero: req.body.numero,
+        colonia: req.body.colonia,
+        fraccionamiento: req.body.fraccionamiento,
+        codigoPostal: req.body.codigoPostal,
+        ciudad: req.body.ciudad,
+        estado: req.body.estado,
+        linkMaps: req.body.linkMaps
       },
-
       precio: parseNumber(precio),
-      recamaras: Number(recamaras) || 0,
-      banos: Number(banos) || 0,
-      estacionamientos: Number(estacionamientos) || 0,
-      metrosTerreno: Number(metrosTerreno) || 0,
-      metrosConstruccion: Number(metrosConstruccion) || 0,
-
-      amenidades: parseArray(amenidades),
-      creditos: parseArray(creditos),
-
+      recamaras: Number(req.body.recamaras) || 0,
+      banos: Number(req.body.banos) || 0,
+      estacionamientos: Number(req.body.estacionamientos) || 0,
+      metrosTerreno: Number(req.body.metrosTerreno) || 0,
+      metrosConstruccion: Number(req.body.metrosConstruccion) || 0,
+      amenidades: parseArray(req.body.amenidades),
+      creditos: parseArray(req.body.creditos),
+      caracteristicasPersonalizadas: parseArray(req.body.caracteristicasPersonalizadas),
       imagenes,
-
       propietario: propietarioId,
-      asesor: req.user.id,
-      crmEstado: "disponible"
+      asesor: req.user.id
     });
 
     const guardada = await nueva.save();
-
-    await Propietario.findByIdAndUpdate(propietarioId, {
-      $push: { propiedades: guardada._id }
-    });
-
-    // 🔥 MEJORA: recalcular seguro con count (evita errores de sync)
-    await recalcularEstadoPropietario(propietarioId);
 
     return res.status(201).json({
       ok: true,
@@ -105,23 +85,52 @@ export const crearPropiedad = async (req, res) => {
     });
 
   } catch (error) {
-    console.error("💥 ERROR CREAR:", error);
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error al crear propiedad",
+      error: error.message
+    });
   }
 };
 
 // ================= OBTENER =================
 export const obtenerPropiedades = async (req, res) => {
   try {
-    const data = await Propiedad.find()
-      .populate("propietario")
-      .populate("asesor")
-      .sort({ createdAt: -1 });
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
 
-    return res.json({ ok: true, data });
+    const filtro = {
+      asesor: req.user.id
+      // 'eliminado: false' ya no es necesario aquí, el modelo lo filtra solo
+    };
+
+    const [data, total] = await Promise.all([
+      Propiedad.find(filtro)
+        .populate("propietario")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+
+      Propiedad.countDocuments({ ...filtro, eliminado: false })
+    ]);
+
+    return res.json({
+      ok: true,
+      data,
+      pagination: {
+        total,
+        page,
+        pages: Math.ceil(total / limit),
+        limit
+      }
+    });
 
   } catch {
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error al obtener propiedades"
+    });
   }
 };
 
@@ -131,17 +140,29 @@ export const obtenerPropiedadPorId = async (req, res) => {
     const { id } = req.params;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ ok: false });
+      return res.status(400).json({ ok: false, msg: "ID inválido" });
     }
 
-    const data = await Propiedad.findById(id)
-      .populate("propietario")
-      .populate("asesor");
+    const propiedad = await Propiedad.findOne({
+      _id: id,
+      asesor: req.user.id
+      // 'eliminado: false' removido: el modelo lo maneja
+    }).populate("propietario");
 
-    return res.json({ ok: true, data });
+    if (!propiedad) {
+      return res.status(404).json({
+        ok: false,
+        msg: "Propiedad no encontrada"
+      });
+    }
+
+    return res.json({ ok: true, data: propiedad });
 
   } catch {
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error interno"
+    });
   }
 };
 
@@ -150,59 +171,100 @@ export const actualizarPropiedad = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const imagenes = req.files?.map(f => f.filename) || [];
-
-    const propiedadActual = await Propiedad.findById(id);
-
-    const updateData = {
-      ...req.body
-    };
-
-    if (req.body.precio) {
-      updateData.precio = parseNumber(req.body.precio);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ ok: false, msg: "ID inválido" });
     }
 
-    if (req.body.amenidades) {
-      updateData.amenidades = parseArray(req.body.amenidades);
-    }
-
-    if (req.body.creditos) {
-      updateData.creditos = parseArray(req.body.creditos);
-    }
-
-    if (imagenes.length > 0) {
-      updateData.imagenes = imagenes;
-    }
-
-    const data = await Propiedad.findByIdAndUpdate(id, updateData, {
-      new: true
+    const propiedad = await Propiedad.findOne({
+      _id: id,
+      asesor: req.user.id
+      // 'eliminado: false' removido: el modelo lo maneja
     });
 
-    // 🔥 SI CAMBIA DE PROPIETARIO
-    if (
-      req.body.propietario &&
-      propiedadActual?.propietario?.toString() !== req.body.propietario
-    ) {
-      const viejo = propiedadActual.propietario;
-      const nuevo = req.body.propietario;
-
-      await Propietario.findByIdAndUpdate(viejo, {
-        $pull: { propiedades: id }
+    if (!propiedad) {
+      return res.status(404).json({
+        ok: false,
+        msg: "Propiedad no encontrada"
       });
-
-      await Propietario.findByIdAndUpdate(nuevo, {
-        $push: { propiedades: id }
-      });
-
-      await recalcularEstadoPropietario(viejo);
-      await recalcularEstadoPropietario(nuevo);
     }
 
-    return res.json({ ok: true, data });
+    const updateData = { ...req.body };
+
+    // ===== NUMÉRICOS =====
+    if (req.body.precio != null) updateData.precio = parseNumber(req.body.precio);
+    if (req.body.recamaras) updateData.recamaras = Number(req.body.recamaras);
+    if (req.body.banos) updateData.banos = Number(req.body.banos);
+    if (req.body.estacionamientos) updateData.estacionamientos = Number(req.body.estacionamientos);
+    if (req.body.metrosTerreno) updateData.metrosTerreno = Number(req.body.metrosTerreno);
+    if (req.body.metrosConstruccion) updateData.metrosConstruccion = Number(req.body.metrosConstruccion);
+
+    // ===== ARRAYS =====
+    if (req.body.amenidades) updateData.amenidades = parseArray(req.body.amenidades);
+    if (req.body.creditos) updateData.creditos = parseArray(req.body.creditos);
+    if (req.body.caracteristicasPersonalizadas) {
+      updateData.caracteristicasPersonalizadas = parseArray(req.body.caracteristicasPersonalizadas);
+    }
+
+    // ===== UBICACIÓN =====
+    if (
+      req.body.calle ||
+      req.body.numero ||
+      req.body.colonia ||
+      req.body.fraccionamiento
+    ) {
+      updateData.ubicacion = {
+        calle: req.body.calle,
+        numero: req.body.numero,
+        colonia: req.body.colonia,
+        fraccionamiento: req.body.fraccionamiento,
+        codigoPostal: req.body.codigoPostal,
+        ciudad: req.body.ciudad,
+        estado: req.body.estado,
+        linkMaps: req.body.linkMaps
+      };
+    }
+
+    // ===== IMÁGENES =====
+    if (req.files?.length > 0) {
+      const nuevas = req.files.map((f) => f.filename);
+      const total = (propiedad.imagenes?.length || 0) + nuevas.length;
+
+      if (total > 15) {
+        return res.status(400).json({
+          ok: false,
+          msg: "Máximo 15 imágenes por propiedad"
+        });
+      }
+
+      updateData.imagenes = [
+        ...(propiedad.imagenes || []),
+        ...nuevas
+      ];
+    }
+
+    // ===== APLICAR CAMBIOS =====
+    Object.assign(propiedad, updateData);
+
+    // ===== HISTORIAL =====
+    propiedad.historialCambios.push({
+      accion: "actualizacion",
+      cambios: updateData,
+      usuario: req.user.id
+    });
+
+    await propiedad.save();
+
+    return res.json({
+      ok: true,
+      data: propiedad
+    });
 
   } catch (error) {
-    console.error("💥 ERROR UPDATE:", error);
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error al actualizar",
+      error: error.message
+    });
   }
 };
 
@@ -211,25 +273,49 @@ export const eliminarPropiedad = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const propiedad = await Propiedad.findById(id);
-
-    if (!propiedad) {
-      return res.status(404).json({ ok: false });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ ok: false, msg: "ID inválido" });
     }
 
-    await Propietario.findByIdAndUpdate(propiedad.propietario, {
-      $pull: { propiedades: id }
+    const propiedad = await Propiedad.findOne({
+      _id: id,
+      asesor: req.user.id
     });
 
-    await Propiedad.findByIdAndDelete(id);
+    if (!propiedad) {
+      return res.status(404).json({
+        ok: false,
+        msg: "Propiedad no encontrada"
+      });
+    }
 
-    await recalcularEstadoPropietario(propiedad.propietario);
+    const tieneSolicitudes = await Solicitud.findOne({
+      $or: [{ propiedadId: id }, { propiedad: id }]
+    });
 
-    return res.json({ ok: true });
+    if (tieneSolicitudes) {
+      return res.status(400).json({
+        ok: false,
+        msg: "No se puede eliminar: existen solicitudes relacionadas"
+      });
+    }
+
+    propiedad.eliminado = true;
+    propiedad.estadoSistema = "eliminada";
+
+    await propiedad.save();
+
+    return res.json({
+      ok: true,
+      msg: "Propiedad eliminada correctamente"
+    });
 
   } catch (error) {
-    console.error("💥 ERROR DELETE:", error);
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error al eliminar",
+      error: error.message
+    });
   }
 };
 
@@ -238,18 +324,23 @@ export const filtrarPropiedades = async (req, res) => {
   try {
     const { q, tipo, recamaras, banos, minPrecio, maxPrecio } = req.query;
 
-    const filtros = {};
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    const filtros = {
+      asesor: req.user.id
+      // 'eliminado: false' removido aquí también
+    };
 
     if (q) {
       const palabras = q.trim().split(/\s+/);
-
       filtros.$and = palabras.map((p) => ({
         $or: [
           { titulo: { $regex: p, $options: "i" } },
           { descripcion: { $regex: p, $options: "i" } },
           { "ubicacion.colonia": { $regex: p, $options: "i" } },
-          { "ubicacion.fraccionamiento": { $regex: p, $options: "i" } },
-          { "ubicacion.calle": { $regex: p, $options: "i" } }
+          { "ubicacion.fraccionamiento": { $regex: p, $options: "i" } }
         ]
       }));
     }
@@ -257,11 +348,13 @@ export const filtrarPropiedades = async (req, res) => {
     if (tipo) filtros.tipo = tipo;
 
     if (recamaras) {
-      filtros.recamaras = recamaras === "3" ? { $gte: 3 } : Number(recamaras);
+      const rec = Number(recamaras);
+      filtros.recamaras = rec === 3 ? { $gte: 3 } : rec;
     }
 
     if (banos) {
-      filtros.banos = banos === "3" ? { $gte: 3 } : Number(banos);
+      const b = Number(banos);
+      filtros.banos = b === 3 ? { $gte: 3 } : b;
     }
 
     if (minPrecio || maxPrecio) {
@@ -270,12 +363,31 @@ export const filtrarPropiedades = async (req, res) => {
       if (maxPrecio) filtros.precio.$lte = Number(maxPrecio);
     }
 
-    const data = await Propiedad.find(filtros).sort({ createdAt: -1 });
+    const [data, total] = await Promise.all([
+      Propiedad.find(filtros)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
 
-    return res.json({ ok: true, data });
+      Propiedad.countDocuments({ ...filtros, eliminado: false })
+    ]);
+
+    return res.json({
+      ok: true,
+      data,
+      pagination: {
+        total,
+        page,
+        pages: Math.ceil(total / limit),
+        limit
+      }
+    });
 
   } catch (error) {
-    console.error("💥 ERROR FILTROS:", error);
-    return res.status(500).json({ ok: false });
+    return res.status(500).json({
+      ok: false,
+      msg: "Error al filtrar",
+      error: error.message
+    });
   }
 };

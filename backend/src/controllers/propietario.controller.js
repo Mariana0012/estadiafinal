@@ -1,133 +1,182 @@
-import Propietario from "../models/Propietario.js";
+import Propietario from "../models/propietario.js";
 import Propiedad from "../models/propiedad.js";
-import mongoose from "mongoose";
 
-// ====================== CREAR ======================
+// ================= RESPUESTAS SIMPLIFICADAS =================
+const sendOk = (res, data, message = "", extra = {}) => {
+  return res.status(200).json({ ok: true, data, message, ...extra });
+};
+
+const sendError = (res, code, message, extra = {}) => {
+  return res.status(code).json({ ok: false, message, ...extra });
+};
+
+// ================= OBTENER TODOS =================
+export const obtenerPropietarios = async (req, res) => {
+  try {
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const limit = Math.min(Number(req.query.limit) || 10, 50);
+    const skip = (page - 1) * limit;
+
+    const filtros = {};
+
+    // --- CAMBIO SOLICITADO AQUÍ ---
+    if (req.query.incluirEliminados === "true") {
+      // Pestaña Archivados: SOLO mostramos los eliminados
+      filtros.eliminado = true;
+    } else {
+      // Pestañas Activos/Inactivos: SOLO mostramos los NO eliminados
+      filtros.eliminado = { $ne: true };
+
+      // Filtro de estado opcional (solo si no es archivado)
+      if (req.query.estado && ["activo", "inactivo"].includes(req.query.estado)) {
+        filtros.estado = req.query.estado;
+      }
+    }
+    // ------------------------------
+
+    if (req.query.q && req.query.q.length >= 2) {
+      filtros.nombre = { $regex: req.query.q, $options: "i" };
+    }
+
+    const [data, total] = await Promise.all([
+      Propietario.find(filtros)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Propietario.countDocuments(filtros),
+    ]);
+
+    return sendOk(res, data, "Lista obtenida", {
+      pagination: {
+        total,
+        page,
+        pages: Math.ceil(total / limit),
+        limit,
+      },
+    });
+  } catch (error) {
+    return sendError(res, 500, error.message);
+  }
+};
+
+// ================= CREAR =================
 export const crearPropietario = async (req, res) => {
   try {
-    const { nombre, correo, telefono } = req.body;
+    const { nombre, correo } = req.body;
+    
+    // VALIDACIÓN DE EXISTENCIA
+    const existe = await Propietario.findOne({ correo: correo.toLowerCase() });
+    if (existe) {
+      return sendError(res, 400, "Ya existe un propietario registrado con ese correo");
+    }
 
-    if (!nombre) {
-      return res.status(400).json({ message: "Nombre requerido" });
+    if (!nombre || !correo) {
+      return sendError(res, 400, "El nombre y el correo son obligatorios");
     }
 
     const nuevo = new Propietario({
-      nombre,
-      correo,
-      telefono,
-      asesorAsignado: req.user.id,
-      estado: "activo" // Se crea activo por defecto
+      ...req.body,
+      estado: "activo",
+      historial: [{ accion: "CREADO", fecha: new Date(), cambios: req.body }],
     });
 
-    const guardado = await nuevo.save();
-    res.status(201).json(guardado);
-
+    const saved = await nuevo.save();
+    return sendOk(res, saved, "Creado correctamente");
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, 500, error.message);
   }
 };
 
-// ====================== OBTENER TODOS ======================
-export const obtenerPropietarios = async (req, res) => {
-  try {
-    const propietarios = await Propietario.find({
-      asesorAsignado: req.user.id
-    })
-      .populate("asesorAsignado", "nombre email")
-      .sort({ createdAt: -1 });
-
-    res.json(propietarios);
-
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-// ====================== OBTENER UNO ======================
-export const obtenerPropietario = async (req, res) => {
-  try {
-    const propietario = await Propietario.findById(req.params.id)
-      .populate("asesorAsignado", "nombre email");
-
-    if (!propietario) {
-      return res.status(404).json({ message: "No encontrado" });
-    }
-
-    res.json(propietario);
-
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-// ====================== ACTUALIZAR ======================
+// ================= ACTUALIZAR =================
 export const actualizarPropietario = async (req, res) => {
   try {
+    const { id } = req.params;
+    
     const actualizado = await Propietario.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true }
+      id,
+      { 
+        $set: req.body,
+        $push: { historial: { accion: "ACTUALIZADO", fecha: new Date(), cambios: req.body } }
+      },
+      { new: true, runValidators: true }
     );
 
-    res.json(actualizado);
+    if (!actualizado) return sendError(res, 404, "No encontrado");
 
+    return sendOk(res, actualizado, "Actualizado correctamente");
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, 500, error.message);
   }
 };
 
-// ====================== CAMBIAR ESTADO (TOGGLE ACTIVO/INACTIVO) ======================
-export const eliminarPropietario = async (req, res) => {
+// ================= TOGGLE ESTADO =================
+export const toggleEstadoPropietario = async (req, res) => {
   try {
-    const propietarioId = req.params.id;
+    const p = await Propietario.findById(req.params.id);
+    if (!p || p.eliminado) return sendError(res, 404, "No encontrado");
 
-    // 1. Buscamos al propietario actual para conocer su estado previo
-    const propietario = await Propietario.findById(propietarioId);
-    if (!propietario) return res.status(404).json({ ok: false, message: "No encontrado" });
+    const nuevoEstado = p.estado === "activo" ? "inactivo" : "activo";
 
-    // 2. Definimos el nuevo estado (si está activo pasa a inactivo y viceversa)
-    const nuevoEstado = propietario.estado === "activo" ? "inactivo" : "activo";
-
-    // 3. Validación de seguridad: Si se va a desactivar, checar propiedades
     if (nuevoEstado === "inactivo") {
-      const count = await Propiedad.countDocuments({
-        propietario: propietarioId
-      });
-
+      const count = await Propiedad.countDocuments({ propietario: p._id });
       if (count > 0) {
-        return res.status(400).json({
-          ok: false,
-          message: "No puedes desactivar un propietario con propiedades activas"
-        });
+        return sendError(res, 400, "No se puede desactivar: tiene propiedades vinculadas");
       }
     }
 
-    // 4. Aplicamos el cambio de estado dinámico
-    const actualizado = await Propietario.findByIdAndUpdate(
-      propietarioId,
-      { estado: nuevoEstado },
-      { new: true }
-    ).populate("asesorAsignado", "nombre email");
+    p.estado = nuevoEstado;
+    p.historial.push({
+      accion: "ESTADO_CAMBIO",
+      fecha: new Date(),
+      cambios: { estado: nuevoEstado },
+    });
+    await p.save();
 
-    res.json({ ok: true, data: actualizado });
-
+    return sendOk(res, p, `Estado cambiado a ${nuevoEstado}`);
   } catch (error) {
-    res.status(500).json({ ok: false, message: error.message });
+    return sendError(res, 500, error.message);
   }
 };
 
-// ====================== 🔥 RECALCULAR ESTADO (PRO) ======================
-export const recalcularEstadoPropietario = async (propietarioId) => {
+// ================= OBTENER UNO / ARCHIVAR / RESTAURAR =================
+export const obtenerPropietario = async (req, res) => {
   try {
-    const count = await Propiedad.countDocuments({
-      propietario: propietarioId
-    });
-
-    await Propietario.findByIdAndUpdate(propietarioId, {
-      estado: count > 0 ? "activo" : "inactivo"
-    });
-
+    const p = await Propietario.findById(req.params.id);
+    return p ? sendOk(res, p) : sendError(res, 404, "No encontrado");
   } catch (error) {
-    console.error("Error recalculando estado:", error);
+    return sendError(res, 500, error.message);
+  }
+};
+
+export const archivarPropietario = async (req, res) => {
+  try {
+    const p = await Propietario.findByIdAndUpdate(
+      req.params.id,
+      {
+        eliminado: true,
+        $push: { historial: { accion: "ARCHIVADO", fecha: new Date() } },
+      },
+      { new: true }
+    );
+    return p ? sendOk(res, p, "Archivado") : sendError(res, 404, "No encontrado");
+  } catch (error) {
+    return sendError(res, 500, error.message);
+  }
+};
+
+export const restaurarPropietario = async (req, res) => {
+  try {
+    const p = await Propietario.findByIdAndUpdate(
+      req.params.id,
+      {
+        eliminado: false,
+        $push: { historial: { accion: "RESTAURADO", fecha: new Date() } },
+      },
+      { new: true }
+    );
+    return p ? sendOk(res, p, "Restaurado") : sendError(res, 404, "No encontrado");
+  } catch (error) {
+    return sendError(res, 500, error.message);
   }
 };

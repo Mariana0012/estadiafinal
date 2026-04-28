@@ -13,14 +13,28 @@ import { authRequired } from "../middlewares/validateToken.js";
 
 const router = Router();
 
-/*  PUBLICO  */
-router.get("/", obtenerPropiedades);
-router.get("/filtros", filtrarPropiedades);
-router.get("/:id", obtenerPropiedadPorId);
+// ================= GET =================
+router.get("/", authRequired, obtenerPropiedades);
+router.get("/filtros", authRequired, filtrarPropiedades);
+router.get("/:id", authRequired, obtenerPropiedadPorId);
 
-/* PRIVADO  */
-router.post("/", authRequired, upload.array("imagenes", 15), crearPropiedad);
-router.put("/:id", authRequired, upload.array("imagenes", 15), actualizarPropiedad);
+// ================= POST =================
+router.post(
+  "/",
+  authRequired,
+  upload.array("imagenes", 15),
+  crearPropiedad
+);
+
+// ================= PUT =================
+router.put(
+  "/:id",
+  authRequired,
+  upload.array("imagenes", 15),
+  actualizarPropiedad
+);
+
+// ================= DELETE =================
 router.delete("/:id", authRequired, eliminarPropiedad);
 
 export default router;
